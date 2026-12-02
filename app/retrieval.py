@@ -124,8 +124,33 @@ def open_index(path: Path):
         db.close()
 
 
+def add_neighbor_pages(hits: list[dict], source: Path = RAG_SOURCE) -> list[dict]:
+    """各検索ヒットへ同じ資料内の前後1ページを重複なく付ける。"""
+    pages = load_pages(source)
+    pages_by_document = defaultdict(list)
+    for page in pages:
+        pages_by_document[page["document_id"]].append(page)
+    for document_pages in pages_by_document.values():
+        document_pages.sort(key=lambda page: page["page"])
+
+    hit_ids = {hit["page_id"] for hit in hits}
+    expanded = []
+    for hit in hits:
+        document_pages = pages_by_document.get(hit["document_id"], [])
+        positions = [i for i, page in enumerate(document_pages) if page["page_id"] == hit["page_id"]]
+        neighbors = []
+        if positions:
+            position = positions[0]
+            neighbors = [
+                page for page in document_pages[max(0, position - 1):position + 2]
+                if page["page_id"] not in hit_ids
+            ]
+        expanded.append({**hit, "adjacent_pages": neighbors})
+    return expanded
+
+
 def search(query: str) -> list[dict]:
-    """質問を埋め込み、近いページを最大RAG_TOP_K件返す。"""
+    """質問を埋め込み、近いページと前後1ページを最大RAG_TOP_K件返す。"""
     if not isinstance(query, str) or not query.strip():
         raise ValueError("検索語が空です。")
     with open_index(RAG_DB) as db:
@@ -135,7 +160,8 @@ def search(query: str) -> list[dict]:
                    vec_distance_cosine(embedding, ?) AS distance
             FROM chunks ORDER BY distance, page_id LIMIT ?
         """, (sqlite_vec.serialize_float32(vector), RAG_TOP_K))
-        return [dict(row) for row in rows]
+        hits = [dict(row) for row in rows]
+    return add_neighbor_pages(hits)
 
 
 def search_graph(query: str) -> dict:

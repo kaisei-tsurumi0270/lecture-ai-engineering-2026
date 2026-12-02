@@ -54,3 +54,33 @@ def test_existing_index_survives_failed_rebuild(materials):
         build_index(source, database, rebuild=True, embedder=embed)
     assert database.read_bytes() == before
     assert not list(database.parent.glob(".rag-build-*"))
+
+
+def test_search_expands_neighbors_without_duplicates(tmp_path):
+    source = tmp_path / "lectures.json"
+    source.write_text(json.dumps([
+        {"id": "lec01-main", "title": "講義1", "content": [
+            {"section": "章", "content": [
+                {"id": "lec01-main-p001", "title": "ページ1", "page": 1, "content": "本文1"},
+                {"id": "lec01-main-p002", "title": "ページ2", "page": 2, "content": "本文2"},
+                {"id": "lec01-main-p003", "title": "ページ3", "page": 3, "content": "本文3"},
+            ]}
+        ]}
+    ], ensure_ascii=False), encoding="utf-8")
+
+    hits = [{"page_id": "lec01-main-p002", "document_id": "lec01-main", "page": 2}]
+    expanded = retrieval.add_neighbor_pages(hits, source)
+
+    assert [page["page_id"] for page in expanded[0]["adjacent_pages"]] == [
+        "lec01-main-p001", "lec01-main-p003"
+    ]
+
+    adjacent_hits = retrieval.add_neighbor_pages([
+        {"page_id": "lec01-main-p001", "document_id": "lec01-main", "page": 1},
+        {"page_id": "lec01-main-p002", "document_id": "lec01-main", "page": 2},
+    ], source)
+    assert all(
+        page["page_id"] not in {hit["page_id"] for hit in adjacent_hits}
+        for hit in adjacent_hits
+        for page in hit["adjacent_pages"]
+    )
